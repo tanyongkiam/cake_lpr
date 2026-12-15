@@ -1,30 +1,30 @@
 # cake_lpr and cake_lsr
 
-**NOTE: This branch is undergoing development.**
-
 The `cake_lsr` is a new tool implementing LSR proof checking using CakeML and its associated toolchains (https://cakeml.org/).
+
+It is much faster but loses some features of `cake_lpr`. For example, it accepts only the binary proof input format and unsat proofs. Get in touch if you need any of the features ported from `cake_lpr`.
 
 ## News
 
-**(1 Nov 2026):** First draft version of the LSR proof checker (binary only).
+**(15 Dec 2026):** Release of LSR proof checker with latest optimizations.
+
+**(20 Nov 2026):** First version of the LSR proof checker. 
 
 ## Instructions
 
 Running `make` will build the proof checker `cake_lsr` for the host machine: `cake_lsr.S` on x64 machines and `cake_lsr_arm8.S` on ARMv8 machines (e.g., Apple silicon Macs).
 
-Running `cake_lsr` with no arguments will print its help string.
+Running `cake_lsr` with no arguments will print its help string (including provenance).
 
 ```
 cake_lsr
 
 Version details:
-Sun Nov 01 05:45:03 2026 UTC
+Sun Dec 13 10:40:15 2026 UTC
 
-CakeML: 530b75baec6436287ff7573419d83538f0ba8477
-HOL4:   9783a49979c94c401ff8c0e51b2eefae7ea95ae3
+CakeML: 1446f6359835d8e946fd0a959cbae015f9ccbfa2
+HOL4:   b92a6db59ff2b41870fb3481adec0323bdb8803f
 PolyML: Poly/ML 5.9 Release    RTS version: X86_64-5.9 (Git version v5.9-1-g39d96a2d)
-
-
 
 Usage:  cake_lsr [--] <CNF formula file> <optional: LSR proof file>
         cake_lsr --dump [--] <CNF formula file>
@@ -62,28 +62,31 @@ Alternatively, change the defaults at compile time, e.g., `make -B CFLAGS="-O2 -
 
 ## Implementation Details
 
-- The tool (currently) supports binary-only proofs and aims to be compatible with both the standard LRAT binary format and the LSR binary format (https://github.com/ccodel/dsr-trim).
+- The tool (currently) supports binary-only proofs and aims to be compatible with both the standard LRAT binary format and the LSR binary format emitted by [dsr-trim](https://github.com/ccodel/dsr-trim).
 
   More specifically, an addition line starts with either `a` (byte `0x61`) or the byte `0x03` and the rest of the line as usual in the variable byte encoding for LRAT/LPR/LSR (id, clause/witness, 0, hints, 0).
   A deletion line starts with `d` (byte `0x64`) followed by a list of IDs to delete then 0.
   It also supports the variant used in `dsr-trim` which starts with the byte `0x04` followed by the line ID, before the IDs to be deleted; the line ID is ignored by `cake_lsr`.
 
-- There is one important format incompatibility for hints.
-  Consider an LRAT/LPR/LSR step which has a witness substitution (mapping variables to literals or true/false) and not refuted by the global hints.
-  In general, this requires a walk over each clause in the database.
+- Consider an LRAT/LPR/LSR step which has a witness substitution (mapping variables to literals or true/false) and not refuted by the global hints.
+  In general, checking this requires a walk over each clause in the database.
+  However, there is a fast path optimization in `cake_lsr` if the following requirements are met:
 
-  - If all literals in the clause are either unmapped or mapped to true, the clause can be skipped.
+  - As usual, for all clauses in the database, if all literals in the clause are either unmapped or mapped to true, the clause can be skipped.
 
-  - This leaves the "touched" clauses where at least one literal in it is mapped to false or to a different literal (SR).
-    ALL of these clauses require a group of hints (`-id ...`) in the stricter variant implemented by `cake_lsr`.
+  - Notably, all "touched" clauses where at least one literal in it is mapped to false or to a different literal (SR) must have a group of hints (`-id ...`).
 
-  - In particular, `cake_lsr` does NOT allow skipping touched clauses where the trail satisfies the clause after substitution. This includes:
+  - In particular, to trigger the fast path in `cake_lsr`, the proof must NOT skip touched clauses where the trail satisfies the clause after substitution. This includes:
     
     1) touched clauses where the substitution maps at least one literal to true (hence it is trivially satisfied), but also has other literals touched by the substitution (mapped to false or to a different literal);
     
     2) touched clauses which are not trivially satisfied, but where the trail satisfies the substituted clause.
 
-- Minor incompatibilities. First, in each line the group of hints (`-id1 ... -id2 ... 0`) must name each `id` only once. Second, clauses in the input formula which are tautologies (containing a literal and its negation) are considered deleted.
+  - The proof checker will fall back to a naive database walk if the above conditions are not satisfied for a given LRAT/LPR/LSR step.
+  
+  - [dsr-trim](https://github.com/ccodel/dsr-trim) after `b812f5445a8297aed1fc25777de87237faa8750a` will already elaborate proofs into this format.
+
+- Incompatibilities. First, in each line the group of hints (`-id1 ... -id2 ... 0`) must name each `id` only once. Second, clauses in the input formula which are tautologies (containing a literal and its negation) are considered deleted.
 
 ---
 
